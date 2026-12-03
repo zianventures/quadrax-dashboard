@@ -734,7 +734,7 @@ x-dc{display:none!important}
 </style>
 
 </head>
-<body style="margin:0;background:#05070A;">
+<body class="qx-auth-locked" style="margin:0;background:#05070A;">
 
 
 <!-- v81: v63 shell (#dc-root) removed; superseded by the v60.1 interface. v64/v65/v68 decorators no-op without #quadrax-shell. -->
@@ -864,7 +864,7 @@ x-dc{display:none!important}
 <div class="grid">
 <div class="stack">
 <div class="card"><div class="inner">
-<div class="card-title"><h2>Current Market State · HMM Regime Engine</h2><div class="hint">8-state HMM. Deterministic: same EUR/USD feed = identical state on every device after warmup (~20 ticks). No MASTER required — run standalone or sync via Firebase.</div></div>
+<div class="card-title"><h2>Current Market State · HMM Regime Engine</h2><div class="hint">8-state HMM. Deterministic: same EUR/USD feed = identical state on every device after warmup (~20 ticks). MASTER/READER sign-in required.</div></div>
 <div class="cmsGrid">
 <div class="hero">
 <div class="stateBig" id="policyStateTitle">Policy State: --</div>
@@ -1376,7 +1376,7 @@ x-dc{display:none!important}
 <div class="field"><label>Email</label><input autocomplete="username" id="fbEmailInput" placeholder="your@email.com" type="email"></div>
 <div class="field"><label>Password</label><input autocomplete="current-password" id="fbPasswordInput" placeholder="Firebase password" type="password"></div>
 </div>
-<div class="smallNote" id="fbStatus" style="margin-top:6px">Firestore: not configured — running standalone.</div>
+<div class="smallNote" id="fbStatus" style="margin-top:6px">Firestore: signed out.</div>
 </div>
 <div class="mActions"><button class="btn" id="resetProjBtn">Reset Projection Log</button><button class="btn" id="resetSettingsBtn">Reset Settings</button><button class="btn primary" id="saveSettingsBtn">Save &amp; Connect</button></div>
 </div>
@@ -3344,7 +3344,7 @@ const FirebaseSync=(()=>{
         auth=firebase.auth();
         await auth.setPersistence(firebase.auth.Auth.Persistence.NONE);
         if(auth.currentUser)await auth.signOut();
-        auth.onAuthStateChanged(u=>{if(!u&&_configured){_teardown();_badge("STANDALONE");_setAuth("DISCONNECTED");try{window.dispatchEvent(new CustomEvent("qx-auth-signout"));}catch(e){}}});
+        auth.onAuthStateChanged(u=>{if(!u&&_configured){_teardown();_badge("SIGNEDOUT");_setAuth("DISCONNECTED");try{window.dispatchEvent(new CustomEvent("qx-auth-signout"));}catch(e){}}});
       }catch(e){console.warn("[QuadraX] auth persistence purge failed:",(e&&e.code)||"error");}
       try{await firebase.firestore().clearPersistence();}catch(e){}
     })();
@@ -3352,7 +3352,7 @@ const FirebaseSync=(()=>{
   }
   async function signOut(){
     _teardown();
-    _badge("STANDALONE");
+    _badge("SIGNEDOUT");
     _setAuth("DISCONNECTED");
     try{if(auth)await auth.signOut();}catch(e){}
     try{window.dispatchEvent(new CustomEvent("qx-auth-signout"));}catch(e){}
@@ -3363,26 +3363,24 @@ const FirebaseSync=(()=>{
     const sb=$("syncBadge");if(!sb)return;
     const syncBtn=$("syncBtn");
     // Sync button:
-    // • FS READER: disabled/grey (view-only)
-    // • STANDALONE + FS MASTER: enabled (manual refresh / push+pull)
+    // qx-v84: enabled for FS MASTER only (manual push+pull); disabled in every other state
     if(syncBtn){
-      const isReader = (mode==="READER"||mode==="NOROLE");
-      syncBtn.disabled = isReader;
-      syncBtn.classList.toggle("primary", !isReader);
-      syncBtn.classList.toggle("disabled", isReader);
-      syncBtn.title = isReader ? "Disabled for FS READER" : "Refresh feeds (standalone) / push+pull (FS MASTER)";
+      const off = mode!=="MASTER";
+      syncBtn.disabled = off;
+      syncBtn.classList.toggle("primary", !off);
+      syncBtn.classList.toggle("disabled", off);
+      syncBtn.title = off ? "MASTER only" : "Push+pull (FS MASTER)";
     }
     const M={
-      STANDALONE:["syncBadge synced",  "",      "STANDALONE"],
+      SIGNEDOUT: ["syncBadge stale",   "",       "SIGNED OUT"],
       MASTER:    ["syncBadge fbmaster","",       "FS MASTER"],
       READER:    ["syncBadge fbreader","",       "FS READER"],
-      NOROLE:    ["syncBadge stale",   "amber",  "FS NO ROLE"],
       RATELIMIT: ["syncBadge autherr", "red",    "AUTH RATE LIMITED"],
       STALE:     ["syncBadge stale",   "amber",  "FS STALE"],
       AUTHERR:   ["syncBadge autherr", "red",   "AUTH FAIL — check Settings"],
       CONNECTING:["syncBadge warming", "amber",  "FS CONNECTING"],
     };
-    const [cls,dot,lbl]=M[mode]||M.STANDALONE;
+    const [cls,dot,lbl]=M[mode]||M.SIGNEDOUT;
     sb.className=cls;
     sb.innerHTML=`<span class="dot ${dot}"></span><span>${lbl}</span>`;
     // Mirror auth error to the settings status div so error is visible without opening settings
@@ -3393,8 +3391,8 @@ const FirebaseSync=(()=>{
   async function init(config,email,password){
     const statusEl=$("fbStatus");
     if(!config||!email||!password){
-      _badge("STANDALONE");
-      if(statusEl)statusEl.textContent="Firestore: not configured — running standalone.";
+      _badge("SIGNEDOUT");
+      if(statusEl)statusEl.textContent="Firestore: signed out.";
       return;
     }
     if(_pending)return; // qx-v73: one sign-in request at a time
@@ -3413,13 +3411,19 @@ const FirebaseSync=(()=>{
       // Role only from the server-verified custom claim; absent claim never means MASTER
       const tok=await cred.user.getIdTokenResult(true);
       if(g!==_gen){try{await auth.signOut();}catch(e){}return;} // qx-v75: signed out mid-sign-in
-      const role=tok.claims.role==="MASTER"?"MASTER":tok.claims.role==="READER"?"READER":"NO_ROLE";
+      const role=tok.claims.role==="MASTER"?"MASTER":tok.claims.role==="READER"?"READER":null;
+      if(!role){ // qx-v84: fail closed — only MASTER/READER claims reach the Desk (no role, INVESTOR, unknown → denied)
+        _teardown();try{await auth.signOut();}catch(e){}
+        const msg="Access denied — this account is not authorized for the QuadraX Desk.";
+        _badge("AUTHERR");_setAuth("AUTH_ERROR",null,msg);
+        if(statusEl)statusEl.textContent=msg;
+        return;
+      }
       _isMaster=role==="MASTER";
       _configured=true;
-      _badge(role==="NO_ROLE"?"NOROLE":role);
+      _badge(role);
       _setAuth("CONNECTED",role);
-      if(statusEl)statusEl.textContent=
-        "Firestore: connected | Role: "+(role==="MASTER"?"MASTER — writing state":role==="READER"?"READER — receiving push updates":"no role claim — read-only");
+      if(statusEl)statusEl.textContent="Firestore: connected | Role: "+(role==="MASTER"?"MASTER — writing state":"READER — receiving push updates");
     }catch(err){
       if(g!==_gen)return;
       _teardown();
@@ -3596,7 +3600,7 @@ const FirebaseSync=(()=>{
     get isMaster(){return _isMaster;},
     get configured(){return _configured;},
     get isReader(){return _configured&&!_isMaster;},
-    get role(){return!_configured?"STANDALONE":_authState.role==="NO_ROLE"?"NO ROLE":_isMaster?"MASTER":"READER";},
+    get role(){return!_configured?"SIGNED OUT":_isMaster?"MASTER":"READER";},
     get authState(){return{..._authState};},
     get writeStats(){return{writes:_writeCount,skipped:_skipCount,lastWrite:_lastWrite};},
   };
@@ -4147,7 +4151,7 @@ function applyFullStateToUI(st){
   if(!st)return;
   // Check for signal/regime changes → push notification
   try { QxNotify.check(st); } catch(e){}
-  // Unified Signal Bus: render from state for ALL modes (MASTER/READER/STANDALONE)
+  // Unified Signal Bus: render from state for ALL modes (MASTER/READER)
   // This fixes READER parity where some bus cards were not populated.
   if(st.signalBus){ try{ updateSignalBusUI(st.signalBus);}catch(e){ console.warn('[QuadraX] updateSignalBusUI failed',e);} }
   // Regime
@@ -4679,7 +4683,7 @@ function updateWarmupBadge(tickN,warmed){
     }
     return;
   }
-  // STANDALONE: show warmup progress or synced
+  // Signed-in: show warmup progress or synced
   const sb=$("syncBadge");if(!sb)return;
   if(!warmed){sb.className="syncBadge warming";sb.innerHTML='<span class="dot amber"></span><span>Warming '+tickN+"/"+Engine.WARMUP+"</span>";}
   else{sb.className="syncBadge synced";sb.innerHTML='<span class="dot"></span><span>SYNCED (det)</span>';}
@@ -4912,18 +4916,10 @@ if(saveBtn)saveBtn.addEventListener("click",async()=>{
   // ── Re-init Firestore only when new credentials were entered (qx-v75: never stored) ──
   const fbEmail=($("fbEmailInput")?.value||"").trim(),fpi=$("fbPasswordInput");
   let fbPass=fpi?fpi.value:"";if(fpi)fpi.value="";
-  if(fbConfig&&fbEmail&&fbPass)await FirebaseSync.init(fbConfig,fbEmail,fbPass);
+  if(fbConfig&&fbEmail&&fbPass)await window.__qxAuthLogin(fbConfig,fbEmail,fbPass);
   fbPass="";
   if(settings.alertThreshPips>0&&"Notification"in window&&Notification.permission==="default")Notification.requestPermission();
   closeSettings();
-  // Subscribe state if now a Reader (may have changed role)
-  if(FirebaseSync.isReader){
-    FirebaseSync.subscribeState(st=>{
-      lastFullState=st;applyFullStateToUI(st);updateSessionUI();
-      const lu=$("lastUpdate");if(lu)lu.textContent=fmtTime(st.ts||Date.now());
-      setFxStatus("LIVE");
-    });
-  }
 });
 const pBtn=$("pauseBtn"),nBtn=$("nightBtn"),eBtn=$("exportBtn"),syncBtn=$("syncBtn");
 if(pBtn)pBtn.addEventListener("click",()=>{paused=!paused;pBtn.textContent=paused?"▶":"⏸";const ss=$("sysStatus");if(ss)ss.textContent=paused?"PAUSED":"LIVE";const ld=$("liveDot");if(ld)ld.classList.toggle("amber",paused);});
@@ -4958,7 +4954,11 @@ function onReaderState(st){
   if(lu)lu.textContent=fmtTime(st.ts||Date.now())+" (MASTER "+ageSec+"s ago)";
   setFxStatus("LIVE");
 }
+// qx-v84: start() runs once, and only after FirebaseSync verified a MASTER/READER claim. No anonymous engine.
+let _started=false;
 async function start(){
+  if(_started||!FirebaseSync.configured)return;
+  _started=true;
   initProbUI();
   MacroFeed.hydrate();
   drawTimeline($("timelineCanvas"),recentStates);
@@ -4968,35 +4968,6 @@ async function start(){
   updateCorrUI(CorrEngine.getCorrelations());
   updateSharpeUI({sharpe:null,winRate:null,openPL:null,totalSignals:0,totalPips:0,openBias:null,equity:[0]});
 
-  // ── Firestore auth (async — uses stored credentials if present or secure gate override) ───────────
-  // FIREBASE_CONFIG is also defined in qx-auth-gate-script; use it here as a hardcoded fallback
-  // so that if a user re-connects from Settings the config is always available.
-  const __BAKED_CONFIG = (()=>{
-    try{
-      return {
-        apiKey:            "%%FB_API_KEY%%",
-        authDomain:        "%%FB_AUTH_DOMAIN%%",
-        projectId:         "%%FB_PROJECT_ID%%",
-        storageBucket:     "%%FB_STORAGE_BUCKET%%",
-        messagingSenderId: "%%FB_MESSAGING_SENDER_ID%%",
-        appId:             "%%FB_APP_ID%%"
-      };
-    }catch(e){ return null; }
-  })();
-  const __authCfg = window.__qxAuthOverride || null;
-  const __fbConfig = (__authCfg&&__authCfg.fbConfig) ? __authCfg.fbConfig : (settings.fbConfig || __BAKED_CONFIG);
-  const __fbEmail  = __authCfg&&__authCfg.fbEmail;    // qx-v75: credentials only from the in-memory login gate
-  const __fbPass   = __authCfg&&__authCfg.fbPassword;
-  await FirebaseSync.purgePersisted(__fbConfig); // qx-v73: no restored sessions
-  if(__fbConfig&&__fbEmail&&__fbPass){
-    await FirebaseSync.init(__fbConfig,__fbEmail,__fbPass);
-  }else{
-    FirebaseSync.updateBadge("STANDALONE");
-  }
-  window.__qxAuthConfigured = FirebaseSync.configured;
-  if(window.__qxSecureMode && !FirebaseSync.configured && !window.__qxStandalone){
-    return;
-  }
 
   // ── Common background feeds (all roles) ───────────────────────────────────
   TENewsFeed.tick();
@@ -5018,7 +4989,7 @@ async function start(){
     return; // Reader done — onSnapshot handles all state updates
   }
 
-  // ── MASTER / STANDALONE: full compute + spot feed ─────────────────────────
+  // ── MASTER: full compute + spot feed ─────────────────────────
   // Fire first fetch immediately — don't wait 12s for the interval.
   // This is the ONLY warmup-triggered SpotFeed call; no competing retries.
   SpotFeed.tick(onSpotUpdate);
@@ -5061,13 +5032,15 @@ async function start(){
     if(step.warmed){clearInterval(warmLoop);SpotFeed.tick(onSpotUpdate);}
   },2000);
 }
-window.__qxStart=start;
-// qx-v73: sign in without re-running start() (re-entry duplicated feeds and intervals).
+// qx-v84: the only entry point to the engine — start() runs once, after an authorized sign-in.
 window.__qxAuthLogin=async function(cfg,em,pw){
   await FirebaseSync.init(cfg,em,pw);
   window.__qxAuthConfigured=FirebaseSync.configured;
-  if(FirebaseSync.isReader)FirebaseSync.subscribeState(onReaderState);
+  if(!FirebaseSync.configured)return;
+  if(!_started)await start();
+  else if(FirebaseSync.isReader)FirebaseSync.subscribeState(onReaderState);
 };
+FirebaseSync.purgePersisted(settings.fbConfig||{apiKey:"%%FB_API_KEY%%",authDomain:"%%FB_AUTH_DOMAIN%%",projectId:"%%FB_PROJECT_ID%%",storageBucket:"%%FB_STORAGE_BUCKET%%",messagingSenderId:"%%FB_MESSAGING_SENDER_ID%%",appId:"%%FB_APP_ID%%"}); // qx-v73: drop restored sessions at boot
 // qx-v75: sign-out after an authenticated session reloads the page, so no authenticated DOM,
 // in-memory state, listener, timer or late callback survives into the next user's session.
 // Preferences in localStorage are kept; credentials and the session live only in memory.
@@ -5406,17 +5379,14 @@ signal lights, and price ladder. No analytics/engine logic changed.
     setMsg('Signing in…', '');
 
     try{
-      if(typeof window.__qxAuthLogin === 'function'){
-        await window.__qxAuthLogin(FIREBASE_CONFIG, email, password);
-      }else if(typeof window.__qxStart === 'function'){
-        window.__qxAuthOverride = { fbConfig: FIREBASE_CONFIG, fbEmail: email, fbPassword: password };
-        await window.__qxStart();
-      }else{
+      if(typeof window.__qxAuthLogin !== 'function'){
         setMsg('Dashboard not ready. Reload the page.', 'err');
         return;
       }
-      const st = window.FirebaseSync && window.FirebaseSync.authState;
-      if(window.__qxAuthConfigured){
+      await window.__qxAuthLogin(FIREBASE_CONFIG, email, password);
+      const fs = window.FirebaseSync, st = fs && fs.authState;
+      // qx-v84: unlock only on a verified MASTER/READER claim
+      if(fs && fs.configured && st && st.state==='CONNECTED' && (st.role==='MASTER'||st.role==='READER')){
         setMsg('Access granted.', 'ok');
         unlockUI();
       }else{
@@ -5427,7 +5397,6 @@ signal lights, and price ladder. No analytics/engine logic changed.
       setMsg('Sign-in failed.', 'err');
     }finally{
       // Password lives only for the duration of the request
-      window.__qxAuthOverride = null;
       ['qxAuthPassword','fbPasswordInput'].forEach(id=>{ const el=$(id); if(el) el.value=''; });
       busy = false;
       if(btn) btn.disabled = false;
@@ -5754,7 +5723,7 @@ signal lights, and price ladder. No analytics/engine logic changed.
   async function loop(){
     ensureQuoteExtras();
     updateRSILocalHistory();
-    await fetchTwelveDataRSI();
+    if(window.FirebaseSync&&window.FirebaseSync.configured) await fetchTwelveDataRSI(); // qx-v84: no anonymous feed calls
     updateRSIVisual();
     checkMatrixCoherence();
   }
@@ -6568,7 +6537,7 @@ signal lights, and price ladder. No analytics/engine logic changed.
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     // Cache-bust the SW URL so browsers always check for updates
-    navigator.serviceWorker.register('service-worker.js?v=83')
+    navigator.serviceWorker.register('service-worker.js?v=84')
       .then(reg => {
         console.log('[QuadraX] SW registered, scope:', reg.scope);
 
@@ -6651,7 +6620,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
 (function(){
   "use strict";
   if(window.__qx64__) return; window.__qx64__=true;
-  // Off-deploy (local/file), the service-worker.js?v=83 asset 404s and floods the console.
+  // Off-deploy (local/file), the service-worker.js?v=84 asset 404s and floods the console.
   // It exists on the real GitHub Pages origin; everywhere else, no-op the registration silently
   // (returns a never-settling promise so v59's .then/.catch — and the warning — never fire).
   try{
@@ -6973,7 +6942,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
     // ----- ONE source-of-truth everywhere (fixes "Yahoo fallback" vs "FALLBACK·TWELVEDATA") -----
     setLabeled("quadrax-shell","Spot", srcShort, {color:badge[1]});           // left spine SOURCE HEALTH
     setLabeled("quadrax-shell","Centroid", cStat.state==="LIVE_CENTROID"?(mq.is_live?"Live":"Feed stalled"):cStat.state==="CONNECTING"?"Awaiting feed":cStat.state==="CREDENTIALS_REQUIRED"?"Creds required":"Disconnected");
-    setLabeled("quadrax-shell","Sync", fbConfigured?(window.FirebaseSync.role||"Connected"):"Standalone");
+    setLabeled("quadrax-shell","Sync", fbConfigured?(window.FirebaseSync.role||"Connected"):"Signed out");
     setLabeled("quadrax-shell","Latency", mq.latency_ms!=null?mq.latency_ms+" ms":"—");
     paintSourceChips(badge, mq);                                              // stats SOURCE
     // header sub-line — updated by stable ids assigned once in tagSubline()
@@ -7241,7 +7210,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
   function fbLocked(){ var st=fbState().state; return st==="CONNECTING"||(st==="RATE_LIMITED"&&Date.now()-fbLimitedAt<60000); }
   function paintStatus(extra){ var s=Market.status(); var el=$("#qxsStatus",settingsEl); if(el) el.textContent=(extra?extra+" · ":"")+"Centroid: "+s.state+" — "+s.msg;
     var a=fbState(), fe=$("#qxsFbStatus",settingsEl), fb=$("#qxsFb",settingsEl), fo=$("#qxsFbOut",settingsEl);
-    var label=a.state==="CONNECTED"?"CONNECTED · Role "+(a.role==="NO_ROLE"?"NO ROLE (read-only)":a.role):a.state==="AUTH_ERROR"?"AUTH ERROR":a.state==="RATE_LIMITED"?"RATE LIMITED":a.state;
+    var label=a.state==="CONNECTED"?"CONNECTED · Role "+a.role:a.state==="AUTH_ERROR"?"AUTH ERROR":a.state==="RATE_LIMITED"?"RATE LIMITED":a.state;
     if(fe){ fe.textContent="Firebase: "+label+(a.msg&&a.state!=="CONNECTED"?" — "+a.msg:"")+(fbNote?" · "+fbNote:""); fe.style.color=a.state==="CONNECTED"?"#6ED6A6":(a.state==="AUTH_ERROR"||a.state==="RATE_LIMITED")?"#E07A7A":a.state==="CONNECTING"?"#E0B05A":""; }
     if(fb){ var lk=fbLocked(); fb.disabled=lk; fb.textContent=a.state==="CONNECTING"?"Connecting…":(lk?"Wait…":"Connect Firebase"); }
     if(fo) fo.disabled=a.state!=="CONNECTED";
@@ -7316,7 +7285,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
     set("qxfsSpot", mq.spot!=null?mq.spot.toFixed(5):"—", "#CFE9F2");
     set("qxfsCent", cStat.state==="LIVE_CENTROID"?(mq.is_live?"Streaming":"Feed stalled"):cStat.state==="CONNECTING"?"Awaiting feed":cStat.state==="CREDENTIALS_REQUIRED"?"Creds required":"Disconnected", (cStat.state==="LIVE_CENTROID"&&mq.is_live)?"#6ED6A6":"#B0BAC4");
     set("qxfsTd", mq.is_fallback?(mq.provider||"Public FX"):(v("fxSpotPrice")?"Standby":"—"), mq.is_fallback?"#56B2D6":"#AAB4BE");
-    set("qxfsFb", (window.FirebaseSync&&window.FirebaseSync.configured)?(window.FirebaseSync.role||"Connected"):"Standalone", "#AAB4BE");
+    set("qxfsFb", (window.FirebaseSync&&window.FirebaseSync.configured)?(window.FirebaseSync.role||"Connected"):"Signed out", "#AAB4BE");
     set("qxfsUpd", new Date().toLocaleTimeString(), "#68747F");
   }
   // Generic functional tab bar: clicking selects (active highlight, others dim) and runs onSelect.
@@ -7486,7 +7455,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
    * BOOT                                                                   *
    * ===================================================================== */
   function unlockScroll(){
-    // v59's auth gate adds .qx-auth-locked + pins html/body height — standalone doesn't need it.
+    // qx-v84: called only after an authorized sign-in (MASTER/READER).
     try{ document.body.classList.remove("qx-auth-locked");
       var h=document.documentElement, b=document.body;
       h.style.height="auto"; b.style.height="auto"; h.style.overflowY="auto"; b.style.overflowY="auto"; b.style.overflowX="hidden";
@@ -7495,11 +7464,9 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
   function boot(){
     // keep v63's native bottom padding (the earlier "cutoff" was the scroll lock, now fixed)
     var shell=document.getElementById("quadrax-shell"); if(shell) shell.style.paddingBottom="40px";
-    unlockScroll(); setTimeout(unlockScroll,300); setTimeout(unlockScroll,1200); setTimeout(unlockScroll,3000);
-    // start v59 engine standalone (live data without Firebase); auto-connect Centroid if creds saved
-    window.__qxStandalone=true;
-    var tries=0; (function startEngine(){ if(window.__qxStart){ try{ window.__qxStart(); }catch(e){} } else if(tries++<60){ setTimeout(startEngine,200); } })();
-    Market.loadCreds(); if(Market.hasCreds()) setTimeout(function(){ Market.connect(null,false,false); },1500);
+    // qx-v84: no anonymous engine, feed or Centroid start — the engine starts only via __qxAuthLogin.
+    window.addEventListener("qx-auth-change",function(){ var a=window.FirebaseSync&&window.FirebaseSync.authState;
+      if(a&&a.state==="CONNECTED"&&(a.role==="MASTER"||a.role==="READER")){ unlockScroll(); setTimeout(unlockScroll,300); } });
     initInteractions();
     try{ tagSubline(); }catch(e){}
     try{ tagMicroSource(); }catch(e){}
@@ -8016,15 +7983,15 @@ window.__qxTraceHTML=function(){
 /* v73: header role pill reflects the verified Firebase custom claim only. Never derived from client-editable values. */
 (function(){
   if(window.__qxV73RolePill) return; window.__qxV73RolePill=true;
-  var MAP={MASTER:["MASTER","#6ED6A6"],READER:["READER","#56B2D6"],NO_ROLE:["NO ROLE","#E0B05A"]};
+  var MAP={MASTER:["MASTER","#6ED6A6"],READER:["READER","#56B2D6"]};
   function paint(){
     var t=document.getElementById("qxRoleTxt"), d=document.getElementById("qxRoleDot"); if(!t||!d) return;
     var a=(window.FirebaseSync&&window.FirebaseSync.authState)||{}, v; // event is only a trigger; state from FirebaseSync
-    if(a.state==="CONNECTED") v=MAP[a.role]||MAP.NO_ROLE;
+    if(a.state==="CONNECTED"&&MAP[a.role]) v=MAP[a.role];
     else if(a.state==="CONNECTING") v=["CONNECTING","#E0B05A"];
     else if(a.state==="AUTH_ERROR") v=["AUTH ERROR","#E07A7A"];
     else if(a.state==="RATE_LIMITED") v=["RATE LIMITED","#E07A7A"];
-    else v=["STANDALONE","#AAB4BE"];
+    else v=["SIGNED OUT","#AAB4BE"];
     t.textContent=v[0]; t.style.color=v[1]; d.style.background=v[1];
   }
   window.addEventListener("qx-auth-change",paint);
@@ -12179,13 +12146,8 @@ body.qxhide-card{}
 
 /* id="qx-v60-1-style" */
 
-/* ── Auth gate: standalone button + note ───────────────────────────────── */
+/* ── Auth gate actions ─────────────────────────────────────────────────── */
 .qx-auth-actions{display:flex;gap:10px;flex-wrap:wrap}
-.qx-auth-btn-ghost{
-  background:rgba(8,14,28,.6)!important;border:1px solid rgba(0,229,255,.28)!important;
-  color:#cdeffb!important;font-weight:600}
-.qx-auth-btn-ghost:hover{border-color:rgba(0,229,255,.5)!important;color:#eafdff!important}
-.qx-auth-standalone-note{margin-top:8px;font-size:10.5px;line-height:1.5;color:rgba(180,205,235,.6)}
 
 /* ── DESKTOP CENTERING — wider institutional shell, truly centered ──────── */
 .wrap{
@@ -12284,8 +12246,6 @@ html,body{max-width:100%;overflow-x:hidden!important}
 /* qx-v81: v60.1 interface restored on the production engine. Presentation only. */
 #dc-root,#qxField{display:none!important}
 #qx-v59-host .card.qx-hidden-card{display:block!important}
-#qxAuthGate .qx-auth-btn-ghost{background:transparent;border:1px solid rgba(180,220,255,.22);color:#AAB4BE;margin-left:8px}
-#qxAuthGate .qx81-note{margin-top:10px;font:400 11px/1.5 "IBM Plex Sans",sans-serif;color:rgba(170,180,190,.75)}
 .qx81-role{display:inline-flex;align-items:center;gap:6px;padding:4px 9px;border:1px solid rgba(180,220,255,.16);border-radius:2px;font:600 10px/1 "JetBrains Mono",monospace;letter-spacing:.8px;color:#AAB4BE;white-space:nowrap}
 .qx81-role i{width:6px;height:6px;border-radius:50%;background:#7E8A96}
 @media (max-width:1600px){.qx81-role{padding:4px 7px;letter-spacing:.3px}.qx81-role.qx81-anon,#qx-v59-host .top-actions .qx-tf-badge,#qx-v59-host .top-actions .qx-risk-chip{display:none!important}}
@@ -12299,6 +12259,8 @@ html,body{max-width:100%;overflow-x:hidden!important}
 .qx81-acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 .qx81-acts .muted{font:400 10.5px/1.4 "JetBrains Mono",monospace;color:#7E8A96}
 body:not(.qx81-desk) .qx81-deskonly{display:none!important}
+/* qx-v84: hard gate — without a verified MASTER/READER session only the login gate renders */
+body:not(.qx81-desk) #qx-v59-host>:not(#qxAuthGate),body:not(.qx81-desk) #quadrax-shell,body:not(.qx81-desk) .wrap{display:none!important}
 @media (max-width:900px){#qx81Band{grid-template-columns:1fr}.qx81-kv{grid-template-columns:repeat(2,minmax(0,1fr))}#qx81Role{display:none}}
 .top-actions #qx81AuthBtn{width:auto!important;padding:0 10px!important;font-size:11px!important;white-space:nowrap}@media (max-width:520px){.top-actions #qx81AuthBtn{display:none!important}}
 /* v81: Data Sources modal in the v60.1 Centroid connection card language (CSS only; ids and handlers unchanged) */
@@ -12345,23 +12307,15 @@ body:not(.qx81-desk) .qx81-deskonly{display:none!important}
 
   /* ---- login gate: one controller (qx-auth-gate-script → FirebaseSync) ---- */
   function gate(){
-    var g=$("qxAuthGate"), acts=g&&g.querySelector(".qx-auth-actions"); if(!g) return;
-    if(acts&&!$("qxAuthStandalone")){
-      var b=document.createElement("button"); b.className="qx-auth-btn qx-auth-btn-ghost"; b.id="qxAuthStandalone"; b.type="button";
-      b.textContent="Continue in Standalone Mode"; acts.appendChild(b);
-      b.addEventListener("click",function(){ g.hidden=true; var p=$("qxAuthPassword"); if(p) p.value=""; paint(); });
-      var n=document.createElement("div"); n.className="qx81-note";
-      n.textContent="Standalone shows public market data only. Team sync and live accounts require a MASTER or READER sign-in.";
-      acts.parentNode.insertBefore(n,acts.nextSibling);
-    }
-    g.hidden=auth().state==="CONNECTED";
+    var g=$("qxAuthGate"); if(!g) return;
+    g.hidden=isDesk(); // qx-v84: no standalone / guest path
   }
   function showGate(){ var g=$("qxAuthGate"); if(!g) return; g.hidden=false; var e=$("qxAuthEmail"); if(e) e.focus(); }
 
   /* ---- header: role pill + sign in/out; gear opens Data Sources only ---- */
   function header(){
     var ta=document.querySelector("#qx-v59-host .top-actions"); if(!ta||$("qx81Role")) return;
-    var pill=document.createElement("span"); pill.className="qx81-role"; pill.id="qx81Role"; pill.innerHTML='<i></i><b>STANDALONE</b>';
+    var pill=document.createElement("span"); pill.className="qx81-role"; pill.id="qx81Role"; pill.innerHTML='<i></i><b>SIGNED OUT</b>';
     var btn=document.createElement("button"); btn.className="btn"; btn.id="qx81AuthBtn"; btn.type="button"; btn.textContent="Sign in";
     var act=function(){ if(auth().state==="CONNECTED"){ if(window.FirebaseSync) window.FirebaseSync.signOut(); } else showGate(); };
     btn.addEventListener("click",act);
@@ -12378,7 +12332,7 @@ body:not(.qx81-desk) .qx81-deskonly{display:none!important}
     if(typeof window.__qxOpenSettings!=="function") return;
     window.__qxOpenSettings();
     var card=document.querySelector("#qxSettings .qxs-card"); if(!card) return;
-    // Centroid fields belong to the authenticated Desk; standalone and NO ROLE keep sign-in + preferences only.
+    // Centroid fields belong to the authenticated Desk; signed-out visitors see the sign-in gate only.
     var desk=isDesk()&&window.QX_CENTROID_ENABLED, st=$("qxsStatus"); if(st) st.style.display=window.QX_CENTROID_ENABLED?"":"none";
     ["qxsBroker","qxsUser","qxsPass","qxsCode"].forEach(function(id){ var i=$(id); if(!i) return; i.style.display=desk?"":"none";
       var l=i.previousElementSibling; if(l&&l.tagName==="LABEL") l.style.display=desk?"":"none"; if(!desk&&i.type==="password") i.value=""; });
@@ -12466,12 +12420,12 @@ body:not(.qx81-desk) .qx81-deskonly{display:none!important}
   }
   function paintRole(){
     var a=auth(), p=$("qx81Role"), b=$("qx81AuthBtn"); if(!p) return;
-    var t="STANDALONE", col="#7E8A96";
-    if(a.state==="CONNECTED"){ t=a.role==="MASTER"?"MASTER":a.role==="READER"?"READER":"NO ROLE · PUBLIC"; col=a.role==="MASTER"?"#6ED6A6":a.role==="READER"?"#56B2D6":"#E0B05A"; }
+    var t="SIGNED OUT", col="#7E8A96";
+    if(isDesk()){ t=a.role; col=a.role==="MASTER"?"#6ED6A6":"#56B2D6"; }
     else if(a.state==="CONNECTING"){ t="SIGNING IN"; col="#E0B05A"; }
-    p.querySelector("b").textContent=t; p.querySelector("i").style.background=col; p.classList.toggle("qx81-anon",t==="STANDALONE");
-    if(b) b.textContent=a.state==="CONNECTED"?"Sign out":"Sign in";
-    var mi=$("qx81MobAuth"); if(mi) mi.textContent=a.state==="CONNECTED"?"⏻ Sign out":"⏻ Sign in";
+    p.querySelector("b").textContent=t; p.querySelector("i").style.background=col; p.classList.toggle("qx81-anon",t==="SIGNED OUT");
+    if(b) b.textContent=isDesk()?"Sign out":"Sign in";
+    var mi=$("qx81MobAuth"); if(mi) mi.textContent=isDesk()?"⏻ Sign out":"⏻ Sign in";
   }
   function paint(){
     document.body.classList.toggle("qx81-desk",isDesk());
@@ -12481,7 +12435,7 @@ body:not(.qx81-desk) .qx81-deskonly{display:none!important}
   function boot(){
     if(!reveal()) return;
     gate(); header(); prefsOnly(); band(); paint();
-    window.addEventListener("qx-auth-change",function(){ var a=auth(); if(a.state==="CONNECTED"){ var g=$("qxAuthGate"); if(g) g.hidden=true; } paint(); });
+    window.addEventListener("qx-auth-change",function(){ if(isDesk()){ var g=$("qxAuthGate"); if(g) g.hidden=true; } paint(); });
     setInterval(paint,1000);
   }
   if(document.readyState==="loading") document.addEventListener("DOMContentLoaded",boot); else boot();

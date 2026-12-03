@@ -17,7 +17,7 @@ if (!m) { console.log('\nFAILED'); process.exit(1); }
 const code = m[0];
 check('no Firestore enablePersistence (no durable cache)', !/enablePersistence\(/.test(code));
 check('auth persistence set to NONE', /setPersistence\(firebase\.auth\.Auth\.Persistence\.NONE\)/.test(code));
-check('header pill no longer hardcodes MASTER · DESK 01', !/DESK 01/.test(src) && src.includes(`pill.id="qx81Role"; pill.innerHTML='<i></i><b>STANDALONE</b>'`));
+check('header pill no longer hardcodes MASTER · DESK 01', !/DESK 01/.test(src) && src.includes(`pill.id="qx81Role"; pill.innerHTML='<i></i><b>SIGNED OUT</b>'`));
 const swV = (swSrc.match(/CACHE_VERSION = 'qx-v(\d+)'/) || [])[1], regV = (src.match(/service-worker\.js\?v=(\d+)/) || [])[1];
 check(`SW versions consistent (qx-v${swV} / ?v=${regV})`, swV && swV === regV);
 
@@ -68,11 +68,10 @@ const leak = e => e.logs.join('\n').includes(PW) || e.logs.join('\n').includes(T
   check('restored session: persistence NONE applied', e.calls.persistence[0] === 'none');
   check('restored session: signed out before any listener', e.calls.signOut === 1 && e.auth.currentUser === null);
   check('Firestore disk cache cleared, purge memoized (once)', e.calls.clearPersistence === 1);
-  check('state after purge: DISCONNECTED / STANDALONE', e.FS.authState.state === 'DISCONNECTED' && e.FS.role === 'STANDALONE');
+  check('state after purge: DISCONNECTED / SIGNED OUT', e.FS.authState.state === 'DISCONNECTED' && e.FS.role === 'SIGNED OUT');
 
   // Roles from verified claim only
-  for (const [claims, role, label, master] of [[{ role: 'MASTER' }, 'MASTER', 'MASTER', true], [{ role: 'READER' }, 'READER', 'READER', false],
-    [{}, 'NO_ROLE', 'NO ROLE', false], [{ role: 'master' }, 'NO_ROLE', 'NO ROLE', false], [{ admin: true }, 'NO_ROLE', 'NO ROLE', false]]) {
+  for (const [claims, role, label, master] of [[{ role: 'MASTER' }, 'MASTER', 'MASTER', true], [{ role: 'READER' }, 'READER', 'READER', false]]) {
     e = env({ claims });
     await e.FS.init(CFG, 'user@test.invalid', PW);
     check(`claims ${JSON.stringify(claims)} → CONNECTED/${role}, MASTER=${master}`,
@@ -80,12 +79,20 @@ const leak = e => e.logs.join('\n').includes(PW) || e.logs.join('\n').includes(T
     check(`claims ${JSON.stringify(claims)}: no password/token/email in logs or events`, !leak(e));
   }
   check('claims read from a forced token refresh (no stale cached claims)', e.calls.forceRefresh === true);
+  // qx-v84: anything but an exact MASTER/READER claim is denied — no configured session, signed out, no fallback
+  for (const claims of [{}, { role: 'master' }, { admin: true }, { role: 'INVESTOR' }, { role: 'NO_ROLE' }, { role: 'reader ' }]) {
+    e = env({ claims }); await e.FS.init(CFG, 'user@test.invalid', PW);
+    check(`claims ${JSON.stringify(claims)} → denied (AUTH_ERROR, signed out, not configured)`,
+      e.FS.authState.state === 'AUTH_ERROR' && /Access denied/.test(e.FS.authState.msg) && !e.FS.configured && !e.FS.isMaster && !e.FS.isReader &&
+      e.auth.currentUser === null && e.FS.role === 'SIGNED OUT' && e.facade.role === 'SIGNED OUT');
+    check(`claims ${JSON.stringify(claims)}: no password/token/email in logs or events`, !leak(e));
+  }
   e = env({ claims: { role: 'MASTER' }, tokenError: 'auth/user-token-expired' }); await e.FS.init(CFG, 'user@test.invalid', PW);
   check('expired/revoked token → fails closed (AUTH_ERROR, signed out, not MASTER)',
-    e.FS.authState.state === 'AUTH_ERROR' && !e.FS.isMaster && !e.FS.configured && e.auth.currentUser === null && e.FS.role === 'STANDALONE');
+    e.FS.authState.state === 'AUTH_ERROR' && !e.FS.isMaster && !e.FS.configured && e.auth.currentUser === null && e.FS.role === 'SIGNED OUT');
   e = env({ claims: {} }); await e.FS.init(CFG, 'user@test.invalid', PW);
   await e.FS.writeState({ policy: 'x' });
-  check('NO_ROLE never writes state', e.calls.set === 0);
+  check('denied account never writes state', e.calls.set === 0);
 
   // Failure paths (mocked — no production attempts)
   e = env({ error: 'auth/invalid-credential' }); await e.FS.init(CFG, 'user@test.invalid', PW);
@@ -110,7 +117,7 @@ const leak = e => e.logs.join('\n').includes(PW) || e.logs.join('\n').includes(T
   e.FS.subscribeState(() => { snaps++; });
   await e.facade.signOut();
   check('signOut detaches Firestore listener', e.calls.unsub === 1);
-  check('signOut → DISCONNECTED, STANDALONE, not configured', e.FS.authState.state === 'DISCONNECTED' && e.FS.role === 'STANDALONE' && !e.FS.configured && !e.FS.isReader);
+  check('signOut → DISCONNECTED, SIGNED OUT, not configured', e.FS.authState.state === 'DISCONNECTED' && e.FS.role === 'SIGNED OUT' && !e.FS.configured && !e.FS.isReader);
   check('signOut dispatches qx-auth-signout (UI clears lastFullState)', e.events.some(x => x.type === 'qx-auth-signout'));
   e.FS.subscribeState(() => { snaps++; });
   check('signed-out: subscribeState attaches no listener', e.calls.sub === 1 && e.FS.authState.state === 'DISCONNECTED');

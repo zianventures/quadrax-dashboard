@@ -21,8 +21,8 @@ check('restore script has exactly one setInterval', (R.match(/setInterval\(/g) |
 check('restore script registers one qx-auth-change listener', (R.match(/addEventListener\("qx-auth-change"/g) || []).length === 1);
 check('restore script never calls signIn or stores credentials',
   !/signInWithEmailAndPassword|localStorage|sessionStorage|__qxFirebaseLogin/.test(R));
-check('restore script reads no password value (only clears it)',
-  !/qxAuthPassword"\)\.value(?!\s*=)|qxsPass"\)\.value(?!\s*=)/.test(R) && /p\.value=""/.test(R));
+check('restore script reads no password value and offers no standalone path',
+  !/qxAuthPassword"\)\.value(?!\s*=)|qxsPass"\)\.value(?!\s*=)/.test(R) && !/qxAuthStandalone|Standalone Mode/.test(R));
 check('settings gear captured → Data Sources only',
   /closest\("#settingsBtn"\)[\s\S]{0,80}stopImmediatePropagation\(\); openSources\(\)/.test(R) && /\},true\);/.test(R));
 check('no "//" comment swallows code on a restore line',
@@ -134,7 +134,7 @@ check('replay frames cleared on qx-auth-signout', /addEventListener\("qx-auth-si
 check('v60 sheet: single @import at the top (a mid-sheet one would void the --dt- tokens)',
   (v60nc => (v60nc.match(/@import url\(/g) || []).length === 1 && /^\s*@import url\(/.test(v60nc))(v60css.replace(/\/\*[\s\S]*?\*\//g, '')) && /--dt-bg0:/.test(v60css));
 check('Data Sources modal restyled in v60.1 card language', /#qxSettings \.qxs-card\{margin:auto;width:min\(540px/.test(src));
-check('<=1600px header: transition chip + TF badge hidden, anon role compact', /@media \(max-width:1600px\)\{\.qx81-role\{[^}]*\}\.qx81-role\.qx81-anon,#qx-v59-host \.top-actions \.qx-tf-badge,#qx-v59-host \.top-actions \.qx-risk-chip\{display:none!important\}\}/.test(src) && /classList\.toggle\("qx81-anon",t==="STANDALONE"\)/.test(R));
+check('<=1600px header: transition chip + TF badge hidden, anon role compact', /@media \(max-width:1600px\)\{\.qx81-role\{[^}]*\}\.qx81-role\.qx81-anon,#qx-v59-host \.top-actions \.qx-tf-badge,#qx-v59-host \.top-actions \.qx-risk-chip\{display:none!important\}\}/.test(src) && /classList\.toggle\("qx81-anon",t==="SIGNED OUT"\)/.test(R));
 
 console.log(fails ? fails + ' FAILED' : 'ALL PASS');
 process.exit(fails ? 1 : 0);

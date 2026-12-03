@@ -50,8 +50,8 @@ const CFG = { apiKey: 'x', projectId: 'p' };
     await tick();
     await e.facade.signOut();
     release(); await p;
-    check('sign-out during in-flight sign-in: late result discarded (not configured, STANDALONE)',
-      !e.FS.configured && e.FS.role === 'STANDALONE' && e.FS.authState.state === 'DISCONNECTED');
+    check('sign-out during in-flight sign-in: late result discarded (not configured, SIGNED OUT)',
+      !e.FS.configured && e.FS.role === 'SIGNED OUT' && e.FS.authState.state === 'DISCONNECTED');
     check('sign-out during in-flight sign-in: late user signed out again', e.auth.currentUser === null && e.calls.signOut >= 2);
 
     // Snapshot that arrives after sign-out must not reach the UI.
