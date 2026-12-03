@@ -4751,7 +4751,7 @@ let lastAlertAt=0;
 function checkAlerts(r1,bias){const thresh=Number(settings.alertThreshPips)||0;if(thresh>0&&r1>=thresh){if(Date.now()-lastAlertAt<300000)return;lastAlertAt=Date.now();const ab=$("alertBadge"),at=$("alertBadgeText");if(ab)ab.classList.add("show");if(at)at.textContent="1h range "+r1+"p >= "+thresh+"p";setTimeout(()=>{const ab2=$("alertBadge");if(ab2)ab2.classList.remove("show");},30000);if("Notification"in window&&Notification.permission==="granted"){try{new Notification("QuadraX Alert",{body:"1h range "+r1+"p. Bias: "+bias,tag:"qx-alert"});}catch{}}}}
 let nightMode=false;
 function toggleNight(){nightMode=!nightMode;document.body.classList.toggle("night",nightMode);const nb=$("nightBtn");if(nb){nb.classList.toggle("night-active",nightMode);nb.textContent=nightMode?"☀":"☾";}}
-function exportSnapshot(){const url=URL.createObjectURL(new Blob([JSON.stringify({timestamp:new Date().toISOString(),version:"v5",state:lastFullState,projAccuracy:ProjTracker.getStats(),calibMult:ProjTracker.getCalibMult()},null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="quadrax-v5-snap-"+Date.now()+".json";a.click();URL.revokeObjectURL(url);}
+function exportSnapshot(){if(!FirebaseSync.configured)return;const url=URL.createObjectURL(new Blob([JSON.stringify({timestamp:new Date().toISOString(),version:"v5",state:lastFullState,projAccuracy:ProjTracker.getStats(),calibMult:ProjTracker.getCalibMult()},null,2)],{type:"application/json"}));const a=document.createElement("a");a.href=url;a.download="quadrax-v5-snap-"+Date.now()+".json";a.click();URL.revokeObjectURL(url);}
 
 let lastSpot=null,lastFullState=null,paused=false,syncing=false;
 
@@ -4787,7 +4787,7 @@ const CandleStore=(()=>{
 // ── MASTER COMPUTE TICK ───────────────────────────────────────────────────
 async function onSpotUpdate(s){
   // Only MASTER runs local compute. Readers receive state via onSnapshot.
-  if(FirebaseSync.isReader)return;
+  if(!FirebaseSync.isMaster)return; // qx-v84: no compute for READER or signed-out visitors
   try{
   const now=Date.now();const lu=$("lastUpdate");if(lu)lu.textContent=fmtTime(now);
   if(!s.ok){setFxStatus("ERROR");return;}
@@ -4927,7 +4927,7 @@ if(nBtn)nBtn.addEventListener("click",toggleNight);
 if(eBtn)eBtn.addEventListener("click",exportSnapshot);
 if(syncBtn)syncBtn.addEventListener("click",async()=>{
   if(FirebaseSync.isReader){const sb=$("syncBadge");if(sb)sb.classList.add("pulse");setTimeout(()=>{if(sb)sb.classList.remove("pulse");},2000);return;}
-  if(syncing)return;syncing=true;syncBtn.textContent="⟳";syncBtn.classList.add("syncing");
+  if(syncing||!FirebaseSync.isMaster)return;syncing=true;syncBtn.textContent="⟳";syncBtn.classList.add("syncing");
   try{await Promise.allSettled([SpotFeed.tick(onSpotUpdate),MacroFeed.tick(),EventsFeed.tick(),HeadlinesFeed.tick()]);}
   finally{syncing=false;syncBtn.textContent="⟳";syncBtn.classList.remove("syncing");}
 });
@@ -6537,7 +6537,7 @@ signal lights, and price ladder. No analytics/engine logic changed.
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
     // Cache-bust the SW URL so browsers always check for updates
-    navigator.serviceWorker.register('service-worker.js?v=84')
+    navigator.serviceWorker.register('service-worker.js?v=85')
       .then(reg => {
         console.log('[QuadraX] SW registered, scope:', reg.scope);
 
@@ -6620,7 +6620,7 @@ body.qx-auth-locked{overflow:visible!important;height:auto!important}
 (function(){
   "use strict";
   if(window.__qx64__) return; window.__qx64__=true;
-  // Off-deploy (local/file), the service-worker.js?v=84 asset 404s and floods the console.
+  // Off-deploy (local/file), the service-worker.js?v=85 asset 404s and floods the console.
   // It exists on the real GitHub Pages origin; everywhere else, no-op the registration silently
   // (returns a never-settling promise so v59's .then/.catch — and the warning — never fire).
   try{

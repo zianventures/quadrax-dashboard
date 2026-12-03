@@ -32,6 +32,9 @@ check('v64 bridge boot starts no engine, feed or Centroid connection',
 check('Twelve Data RSI fetch requires a signed-in session',
   /if\(window\.FirebaseSync&&window\.FirebaseSync\.configured\) await fetchTwelveDataRSI\(\);/.test(src) && (src.match(/await fetchTwelveDataRSI\(\)/g) || []).length === 1);
 check('restored sessions purged at boot with the baked config', /FirebaseSync\.purgePersisted\(settings\.fbConfig\|\|\{apiKey:"%%FB_API_KEY%%"/.test(src));
+check('sync button / "s" key fetch nothing without a MASTER session', /if\(syncing\|\|!FirebaseSync\.isMaster\)return;syncing=true;/.test(src));
+check('spot compute runs only for MASTER', /if\(!FirebaseSync\.isMaster\)return; \/\/ qx-v84: no compute/.test(src));
+check('snapshot export requires a signed-in session', /function exportSnapshot\(\)\{if\(!FirebaseSync\.configured\)return;/.test(src));
 check('no self-registration', !/createUserWithEmailAndPassword|signInAnonymously/.test(src));
 check('no access by email match', !/\.email\s*===?\s*["']/.test(src));
 
